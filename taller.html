@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gestión de Taller</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #f4f4f9; margin: 0; padding: 20px; }
+  .contenedor { max-width: 900px; margin: auto; background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+  h1 { text-align: center; color: #333; margin-bottom: 10px; }
+  .panel-archivo { background: #e9ecef; padding: 15px; border-radius: 6px; margin-bottom: 20px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+  .botones-archivo { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn-archivo { background: #007bff; color: #fff; border: none; padding: 10px 15px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+  .btn-abrir { background: #17a2b8; }
+  .btn-reconectar { background: #ff9800; color: #000; display: none; }
+  .estado-archivo { font-size: 14px; font-weight: bold; color: #dc3545; }
+  .estado-conectado { color: #28a745; }
+  .formulario { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px; }
+  input, select, .btn-agregar { padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 16px; }
+  .btn-agregar { background: #28a745; color: #fff; border: none; cursor: pointer; grid-column: span 2; font-weight: bold; }
+  table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+  th, td { padding: 12px; border-bottom: 1px solid #ddd; text-align: left; }
+  th { background: #343a40; color: #fff; }
+  .btn-eliminar { background: #dc3545; color: #fff; border: none; border-radius: 4px; padding: 6px 10px; cursor: pointer; }
+  .estado-Pendiente { color: #d9534f; font-weight: bold; }
+  .estado-Reparacion { color: #f0ad4e; font-weight: bold; }
+  .estado-Listo { color: #5cb85c; font-weight: bold; }
+</style>
+</head>
+<body>
+
+<div class="contenedor">
+  <h1>Control de Órdenes de Taller</h1>
+  <div class="panel-archivo">
+    <div class="botones-archivo">
+      <button id="btnReconectar" class="btn-archivo btn-reconectar" onclick="reconectarArchivo()">⚡ Cargar datos</button>
+      <button class="btn-archivo" onclick="crearArchivo()">Crear archivo nuevo</button>
+      <button class="btn-archivo btn-abrir" onclick="abrirArchivo()">Buscar archivo</button>
+    </div>
+    <div id="infoArchivo" class="estado-archivo">⚠ Sin archivo vinculado</div>
+  </div>
+  
+  <div class="formulario">
+    <input type="text" id="cliente" placeholder="Nombre del cliente">
+    <input type="text" id="equipo" placeholder="Vehículo o equipo">
+    <input type="text" id="falla" placeholder="Descripción del trabajo">
+    <input type="number" id="costo" placeholder="Costo ($)">
+    <button class="btn-agregar" onclick="agregarOrden()">Registrar Orden</button>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Cliente</th>
+        <th>Vehículo / Equipo</th>
+        <th>Trabajo</th>
+        <th>Costo</th>
+        <th>Estado</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody id="listaOrdenes"></tbody>
+  </table>
+</div>
+
+<script>
+let ordenes = [];
+let fileHandle = null;
+
+function abrirDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open('TallerDB', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('handles');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function guardarRef(handle) {
+  const db = await abrirDB();
+  db.transaction('handles', 'readwrite').objectStore('handles').put(handle, 'archivo');
+}
+
+async function obtenerRef() {
+  const db = await abrirDB();
+  return new Promise(res => {
+    const req = db.transaction('handles', 'readonly').objectStore('handles').get('archivo');
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => res(null);
+  });
+}
+
+window.onload = async () => {
+  const guardado = await obtenerRef();
+  if (guardado) {
+    fileHandle = guardado;
+    const btn = document.getElementById('btnReconectar');
+    btn.style.display = 'inline-block';
+    btn.textContent = `⚡ Cargar "${fileHandle.name}"`;
+    document.getElementById('infoArchivo').textContent = `Archivo listo: ${fileHandle.name}`;
+  }
+};
+
+async function reconectarArchivo() {
+  if (!fileHandle) return;
+  try {
+    if (await fileHandle.requestPermission({ mode: 'readwrite' }) === 'granted') {
+      await leerDatos();
+      document.getElementById('btnReconectar').style.display = 'none';
+    }
+  } catch (e) { alert('Usa "Buscar archivo" para seleccionarlo.'); }
+}
+
+async function leerDatos() {
+  const file = await fileHandle.getFile();
+  const txt = await file.text();
+  ordenes = txt ? JSON.parse(txt) : [];
+  const info = document.getElementById('infoArchivo');
+  info.textContent = `✔ Guardando en: ${fileHandle.name}`;
+  info.className = 'estado-archivo estado-conectado';
+  renderizar();
+}
+
+async function crearArchivo() {
+  try {
+    fileHandle = await window.showSaveFilePicker({
+      suggestedName: 'datos_taller.json',
+      types: [{ description: 'JSON', accept: { 'application/json': ['.json'] } }]
+    });
+    await guardarRef(fileHandle);
+    document.getElementById('btnReconectar').style.display = 'none';
+    await guardar();
+    await leerDatos();
+  } catch (e) {}
+}
+
+async function abrirArchivo() {
+  try {
+    [fileHandle] = await window.showOpenFilePicker({
+      types: [{ description: 'JSON', accept: { 'application/json': ['.json'] } }]
+    });
+    await guardarRef(fileHandle);
+    document.getElementById('btnReconectar').style.display = 'none';
+    await leerDatos();
+  } catch (e) {}
+}
+
+async function guardar() {
+  if (!fileHandle) return;
+  const w = await fileHandle.createWritable();
+  await w.write(JSON.stringify(ordenes, null, 2));
+  await w.close();
+}
+
+function renderizar() {
+  const tabla = document.getElementById('listaOrdenes');
+  tabla.innerHTML = '';
+  ordenes.forEach((o, i) => {
+    const cls = o.estado === 'En reparación' ? 'estado-Reparacion' : 'estado-' + o.estado;
+    tabla.innerHTML += `
+      <tr>
+        <td>${o.cliente}</td>
+        <td>${o.equipo}</td>
+        <td>${o.falla}</td>
+        <td>$${o.costo}</td>
+        <td>
+          <select class="${cls}" onchange="cambiarEstado(${i}, this.value)">
+            <option value="Pendiente" ${o.estado === 'Pendiente' ? 'selected' : ''}>Pendiente</option>
+            <option value="En reparación" ${o.estado === 'En reparación' ? 'selected' : ''}>En reparación</option>
+            <option value="Listo" ${o.estado === 'Listo' ? 'selected' : ''}>Listo</option>
+          </select>
+        </td>
+        <td><button class="btn-eliminar" onclick="eliminar(${i})">Borrar</button></td>
+      </tr>`;
+  });
+}
+
+async function agregarOrden() {
+  if (!fileHandle && confirm('¿Crear archivo para guardar los datos?')) await crearArchivo();
+  const cliente = document.getElementById('cliente').value;
+  const equipo = document.getElementById('equipo').value;
+  const falla = document.getElementById('falla').value;
+  const costo = document.getElementById('costo').value;
+  if (!cliente || !equipo || !falla || !costo) return alert('Completa todos los campos.');
+  ordenes.push({ cliente, equipo, falla, costo, estado: 'Pendiente' });
+  ['cliente', 'equipo', 'falla', 'costo'].forEach(id => document.getElementById(id).value = '');
+  renderizar();
+  await guardar();
+}
+
+async function cambiarEstado(i, est) {
+  ordenes[i].estado = est;
+  renderizar();
+  await guardar();
+}
+
+async function eliminar(i) {
+  if (confirm('¿Eliminar orden?')) {
+    ordenes.splice(i, 1);
+    renderizar();
+    await guardar();
+  }
+}
+</script>
+</body>
+</html>
+
